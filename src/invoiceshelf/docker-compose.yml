@@ -1,0 +1,208 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official InvoiceShelf image
+    # (invoiceshelf/invoiceshelf on
+    # Docker Hub, the upstream
+    # project's own image),
+    # version-pinned to 2.4.9 for
+    # amd64 and arm64 (verified from
+    # the Docker Hub API), not
+    # latest. The image is bundled
+    # unmodified. InvoiceShelf is
+    # AGPL-3.0 licensed (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt, bundled
+    # dependencies under their own
+    # licences) and the InvoiceShelf
+    # name belongs to the
+    # InvoiceShelf project (see the
+    # .lang, disclosed in all 26
+    # languages). Invoicing and
+    # expense tracking for
+    # freelancers and small
+    # businesses: customers,
+    # estimates, invoices, payments,
+    # expenses and reports, with a
+    # built-in scheduler for
+    # recurring invoices and overdue
+    # flagging. Single container
+    # with embedded SQLite, following
+    # the upstream production SQLite
+    # compose variant; no external
+    # database. Invoice PDFs are
+    # generated locally by the
+    # built-in dompdf driver
+    # (verified live); the optional
+    # Gotenberg sidecar is not used
+    # or needed.
+    image: invoiceshelf/invoiceshelf:2.4.9
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The app data folder's
+    # data/storage subfolder is
+    # mounted at
+    # /var/www/html/storage, the
+    # upstream persistence point. It
+    # holds the SQLite database
+    # (app/database.sqlite), the
+    # generated APP_KEY
+    # (app/.app_key, mode 600),
+    # uploads, PDF templates, fonts,
+    # sessions and logs. An empty
+    # folder is safe: the wrapper
+    # below creates the directories
+    # the image expects and the
+    # image creates the database on
+    # first start (verified live).
+    # Privacy: invoices, customer
+    # data, the database and the
+    # APP_KEY stay in the app data
+    # folder, and deleting that
+    # folder deletes them. Back it
+    # up with the rest of the NAS
+    # data and keep .app_key secret:
+    # without it encrypted data
+    # cannot be read.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data/storage:/var/www/html/storage
+    # Web UI only: <NAS>:18606 (8080
+    # inside the container). The
+    # image also exposes 8443
+    # (HTTPS, off by default) and
+    # 9000 (PHP-FPM); neither is
+    # published. Authentication,
+    # verified live: there is no
+    # account at first boot; open
+    # the page immediately after
+    # installing and complete the
+    # setup wizard, because until
+    # it is finished anyone who can
+    # reach the page can run it. In
+    # the wizard's database step
+    # keep the prefilled SQLite path
+    # and tick the overwrite option
+    # (the image migrates the empty
+    # database on first start), then
+    # set your own admin name, email
+    # and password in the account
+    # step: the temporary seeded
+    # admin is replaced there and
+    # its credentials are refused
+    # afterwards (verified live).
+    # The connection is
+    # unencrypted HTTP and the app
+    # holds financial data, so use
+    # it only on a trusted LAN and
+    # never expose port 18606 to
+    # the internet.
+    ports:
+      - "18606:8080"
+    # No secret is written in this
+    # file. APP_KEY is not set: the
+    # image generates a random
+    # per-installation key on first
+    # start and keeps it in
+    # storage/app/.app_key (mode
+    # 600), reusing it after
+    # restarts and container
+    # recreation (verified live);
+    # the public key older releases
+    # shipped is not used.
+    # SANCTUM_STATEFUL_DOMAINS is
+    # the wildcard because the NAS
+    # address is not known at
+    # packaging time and the wizard
+    # writes the address it was
+    # opened with into the
+    # container's .env, which does
+    # not survive recreation;
+    # without this, login succeeds
+    # but the session is rejected
+    # after a restart (verified
+    # live). Session cookie
+    # authentication is therefore
+    # accepted for any host name or
+    # address the app is opened
+    # with, while CSRF tokens are
+    # still required for changes
+    # (verified live). Mail sending
+    # is not configured (the
+    # upstream default logs mail
+    # instead of sending it), so
+    # password reset by email does
+    # not work until an admin
+    # configures SMTP in the app.
+    # Third-party API disclosure:
+    # by default the app contacts
+    # no external service and sends
+    # no analytics or telemetry;
+    # optional SMTP mail, payment
+    # gateways, exchange-rate
+    # providers and marketplace
+    # modules contact only the
+    # services an admin configures
+    # or installs (verified live
+    # for the default setup).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - APP_TIMEZONE=${TZ:-Asia/Shanghai}
+      - APP_NAME=InvoiceShelf
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - DB_CONNECTION=sqlite
+      - DB_DATABASE=/var/www/html/storage/app/database.sqlite
+      - CACHE_STORE=file
+      - SESSION_DRIVER=file
+      - SESSION_LIFETIME=240
+      - "SANCTUM_STATEFUL_DOMAINS=*"
+    # user: "82:82" is www-data, the
+    # image's own unprivileged user;
+    # the app never runs as root.
+    # The entrypoint wrapper only
+    # creates the storage
+    # directories a fresh empty app
+    # data folder lacks (without
+    # storage/app/templates/pdf the
+    # image's first-start optimize
+    # step fails and the container
+    # exits, verified live), then
+    # runs the image's own
+    # entrypoint and s6 init
+    # (nginx, PHP-FPM and the
+    # Laravel scheduler) unmodified.
+    user: "82:82"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /var/www/html/storage/app/templates/pdf /var/www/html/storage/app/public /var/www/html/storage/fonts /var/www/html/storage/framework/cache/data /var/www/html/storage/framework/sessions /var/www/html/storage/framework/views /var/www/html/storage/logs
+        exec docker-php-serversideup-entrypoint /init
+    # Healthcheck: the web root must
+    # answer on loopback, probed
+    # with curl (present in the
+    # image). / redirects to the
+    # setup wizard or login page
+    # once InvoiceShelf is serving,
+    # which curl -f accepts (only
+    # 4xx/5xx fail). Proxy variables
+    # are unset first so the probe
+    # always goes directly to
+    # loopback. Verified live: exit
+    # 0 against the running server,
+    # exit 1 against a wrong port.
+    # First start migrates the
+    # database, so allow a generous
+    # start period.
+    healthcheck:
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; curl -fsS -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18606
+    protocol: http
